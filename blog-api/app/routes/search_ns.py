@@ -1,6 +1,7 @@
 from flask import request
 from flask_restx import Namespace, Resource
 from sqlalchemy import or_
+from sqlalchemy.orm import selectinload
 
 from app.models import Post
 from app.schemas import PostSchema
@@ -26,9 +27,10 @@ class SearchPosts(Resource):
         keyword = str(q).strip()
         pattern = f"%{keyword}%"
         posts = (
-            Post.query.filter(
-                or_(Post.title.ilike(pattern), Post.body.ilike(pattern))
+            Post.query.options(
+                selectinload(Post.author), selectinload(Post.category)
             )
+            .filter(or_(Post.title.ilike(pattern), Post.body.ilike(pattern)))
             .order_by(Post.created_at.desc())
             .all()
         )

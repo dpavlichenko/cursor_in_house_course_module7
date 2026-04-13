@@ -3,7 +3,7 @@ from marshmallow import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from config import config_by_name
-from app.extensions import db, jwt, ma, migrate
+from app.extensions import cache, db, jwt, ma, migrate
 
 
 def _register_error_handlers(app):
@@ -71,6 +71,7 @@ def create_app(config_name="development"):
     ma.init_app(app)
     jwt.init_app(app)
     migrate.init_app(app, db)
+    cache.init_app(app)
 
     from app import models  # noqa: F401
 

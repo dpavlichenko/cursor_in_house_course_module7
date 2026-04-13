@@ -1,10 +1,16 @@
 from datetime import datetime, timezone
 
+from sqlalchemy import Index
+
 from app.extensions import db
 
 
 class Post(db.Model):
     __tablename__ = "posts"
+    __table_args__ = (
+        Index("ix_posts_category_created", "category_id", "created_at"),
+        Index("ix_posts_author_created", "author_id", "created_at"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     title = db.Column(db.String(500), nullable=False)

@@ -2,14 +2,23 @@ from flask import current_app, request
 from flask_jwt_extended import jwt_required
 from flask_restx import Namespace, Resource, fields
 from marshmallow import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
-from app.extensions import db
+from app.extensions import cache, db
 from app.models import Category, Comment, Post
 from app.schemas import (
     CommentCreateSchema,
     CommentSchema,
     PostCreateUpdateSchema,
     PostSchema,
+)
+from app.services.cache_service import (
+    bump_posts_cache,
+    cache_timeout,
+    get_posts_cache_version,
+    posts_detail_cache_key,
+    posts_list_cache_key,
 )
 from app.utils.auth import current_user_id
 from app.utils.errors import json_error
@@ -40,6 +49,14 @@ def _serialize_comment(c: Comment):
     return CommentSchema().dump(c)
 
 
+def _load_post_with_relations(post_id: int):
+    return db.session.execute(
+        select(Post)
+        .where(Post.id == post_id)
+        .options(selectinload(Post.author), selectinload(Post.category))
+    ).scalar_one_or_none()
+
+
 @ns.route("")
 class PostList(Resource):
     @ns.doc(
@@ -55,13 +72,26 @@ class PostList(Resource):
             return json_error("Invalid page", {"page": ["must be >= 1"]}, 400)
         category_id = request.args.get("category_id", type=int)
 
-        q = Post.query.order_by(Post.created_at.desc())
+        v = get_posts_cache_version()
+        cache_key = posts_list_cache_key(page, category_id, v)
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached, 200
+
+        q = (
+            Post.query.options(
+                selectinload(Post.author), selectinload(Post.category)
+            )
+            .order_by(Post.created_at.desc())
+        )
         if category_id is not None:
             q = q.filter(Post.category_id == category_id)
 
         per_page = current_app.config["POSTS_PER_PAGE"]
         pagination = q.paginate(page=page, per_page=per_page, error_out=False)
-        return paginated_response(pagination, _serialize_post), 200
+        data = paginated_response(pagination, _serialize_post)
+        cache.set(cache_key, data, timeout=cache_timeout())
+        return data, 200
 
     @ns.doc(security="Bearer")
     @jwt_required()
@@ -96,6 +126,7 @@ class PostList(Resource):
         )
         db.session.add(post)
         db.session.commit()
+        bump_posts_cache()
         return _serialize_post(post), 201
 
 
@@ -104,10 +135,18 @@ class PostList(Resource):
 class PostDetail(Resource):
     @ns.doc(responses={200: "OK", 404: "Not found"})
     def get(self, post_id):
-        post = db.session.get(Post, post_id)
+        v = get_posts_cache_version()
+        cache_key = posts_detail_cache_key(post_id, v)
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached, 200
+
+        post = _load_post_with_relations(post_id)
         if not post:
             return json_error("Post not found", {}, 404)
-        return _serialize_post(post), 200
+        data = _serialize_post(post)
+        cache.set(cache_key, data, timeout=cache_timeout())
+        return data, 200
 
     @ns.doc(security="Bearer")
     @jwt_required()
@@ -145,7 +184,8 @@ class PostDetail(Resource):
         post.body = data["body"]
         post.category_id = data.get("category_id")
         db.session.commit()
-        return _serialize_post(post), 200
+        bump_posts_cache()
+        return _serialize_post(_load_post_with_relations(post_id)), 200
 
     @ns.doc(security="Bearer")
     @jwt_required()
@@ -165,6 +205,7 @@ class PostDetail(Resource):
             return json_error("You can only delete your own posts", {}, 403)
         db.session.delete(post)
         db.session.commit()
+        bump_posts_cache()
         return "", 204
 
 
@@ -176,9 +217,13 @@ class PostComments(Resource):
         post = db.session.get(Post, post_id)
         if not post:
             return json_error("Post not found", {}, 404)
-        comments = (
-            post.comments.order_by(Comment.created_at.asc()).all()
+        stmt = (
+            select(Comment)
+            .where(Comment.post_id == post_id)
+            .order_by(Comment.created_at.asc())
+            .options(selectinload(Comment.user))
         )
+        comments = db.session.scalars(stmt).all()
         return [_serialize_comment(c) for c in comments], 200
 
     @ns.doc(security="Bearer")
@@ -208,7 +253,15 @@ class PostComments(Resource):
             content=data["content"],
         )
         db.session.add(comment)
+        db.session.flush()
+        new_id = comment.id
         db.session.commit()
+        bump_posts_cache()
+        comment = db.session.execute(
+            select(Comment)
+            .where(Comment.id == new_id)
+            .options(selectinload(Comment.user))
+        ).scalar_one()
         return _serialize_comment(comment), 201
 
 
@@ -230,7 +283,11 @@ class PostCommentDetail(Resource):
         post = db.session.get(Post, post_id)
         if not post:
             return json_error("Post not found", {}, 404)
-        comment = Comment.query.filter_by(id=comment_id, post_id=post_id).first()
+        comment = db.session.execute(
+            select(Comment).where(
+                Comment.id == comment_id, Comment.post_id == post_id
+            )
+        ).scalar_one_or_none()
         if not comment:
             return json_error("Comment not found", {}, 404)
 
@@ -244,4 +301,5 @@ class PostCommentDetail(Resource):
 
         db.session.delete(comment)
         db.session.commit()
+        bump_posts_cache()
         return "", 204

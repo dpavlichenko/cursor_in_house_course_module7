@@ -19,6 +19,11 @@ class Config:
 
     POSTS_PER_PAGE = 20
 
+    # Flask-Caching: Redis DB 0 for cache (use a different DB index for Celery later).
+    CACHE_TYPE = os.environ.get("CACHE_TYPE", "RedisCache")
+    CACHE_REDIS_URL = os.environ.get("CACHE_REDIS_URL", "redis://localhost:6379/0")
+    CACHE_DEFAULT_TIMEOUT = int(os.environ.get("CACHE_DEFAULT_TIMEOUT", "300"))
+
 
 class DevelopmentConfig(Config):
     DEBUG = True
@@ -32,6 +37,8 @@ class TestingConfig(Config):
     TESTING = True
     SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
     JWT_SECRET_KEY = "test-jwt-secret-key-at-least-32-bytes-long"
+    CACHE_TYPE = "SimpleCache"
+    CACHE_DEFAULT_TIMEOUT = 300
 
 
 config_by_name = {

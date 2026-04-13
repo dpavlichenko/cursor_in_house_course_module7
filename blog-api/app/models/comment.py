@@ -1,10 +1,13 @@
 from datetime import datetime, timezone
 
+from sqlalchemy import Index
+
 from app.extensions import db
 
 
 class Comment(db.Model):
     __tablename__ = "comments"
+    __table_args__ = (Index("ix_comments_post_created", "post_id", "created_at"),)
 
     id = db.Column(db.Integer, primary_key=True)
     post_id = db.Column(
