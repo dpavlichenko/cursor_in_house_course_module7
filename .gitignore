@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments (any subproject)
+.venv/
+venv/
+env/
+ENV/
+
+# Local SQLite databases
+*.db
+
+# App uploads (e.g. customer-support-api)
+uploads/
+
+# OS
+.DS_Store
